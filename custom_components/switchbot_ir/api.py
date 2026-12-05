@@ -1,7 +1,6 @@
 """Minimal SwitchBot Cloud API v1.1 client (HMAC-SHA256 signed requests)."""
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -11,10 +10,13 @@ import time
 import uuid
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
 from .const import API_BASE
+
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # 想定外に大きな応答は読み込まない
 
 
 # ヘッダーに入れる値は、表示可能なASCII(空白・改行なし)に限る(ヘッダーインジェクション対策)
@@ -50,10 +52,10 @@ class SwitchBotApiError(SwitchBotError):
 def make_headers(token: str, secret: str) -> dict[str, str]:
     nonce = str(uuid.uuid4())
     t = str(int(round(time.time() * 1000)))
-    string_to_sign = f"{token}{t}{nonce}".encode("utf-8")
+    string_to_sign = f"{token}{t}{nonce}".encode()
     sign = base64.b64encode(
         hmac.new(secret.encode("utf-8"), msg=string_to_sign, digestmod=hashlib.sha256).digest()
-    ).decode("utf-8")
+    ).decode()
     return {
         "Authorization": token,
         "Content-Type": "application/json; charset=utf8",
@@ -61,6 +63,18 @@ def make_headers(token: str, secret: str) -> dict[str, str]:
         "sign": sign,
         "nonce": nonce,
     }
+
+
+async def _read_limited(resp: aiohttp.ClientResponse) -> bytes:
+    """応答本文を、上限を超えない範囲で読み込む。"""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in resp.content.iter_chunked(65536):
+        size += len(chunk)
+        if size > MAX_RESPONSE_BYTES:
+            raise SwitchBotError("response too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class SwitchBotClient:
@@ -89,18 +103,20 @@ class SwitchBotClient:
                 headers=headers,
                 data=data,
                 timeout=aiohttp.ClientTimeout(total=15),
+                allow_redirects=False,  # 認証情報付きの要求を、別の場所へ転送させない
             ) as resp:
                 if resp.status == 401:
                     raise SwitchBotAuthError("unauthorized")
                 if resp.status == 429:
                     raise SwitchBotRateLimitError("too many requests")
-                if resp.status >= 400:
+                if resp.status >= 300:
                     raise SwitchBotError(f"HTTP {resp.status}")
+                body = await _read_limited(resp)
                 try:
-                    payload = await resp.json(content_type=None)
+                    payload = json.loads(body)
                 except ValueError as err:
                     raise SwitchBotError("応答を解析できません") from err
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise SwitchBotConnectionError(str(err)) from err
         if not isinstance(payload, dict):
             raise SwitchBotError("想定外の応答です")
@@ -120,6 +136,6 @@ class SwitchBotClient:
         """POST /v1.1/devices/{id}/commands"""
         await self._request(
             "POST",
-            f"/v1.1/devices/{device_id}/commands",
+            f"/v1.1/devices/{quote(device_id, safe='')}/commands",
             {"command": command, "parameter": parameter, "commandType": command_type},
         )

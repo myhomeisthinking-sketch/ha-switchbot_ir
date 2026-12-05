@@ -17,12 +17,16 @@ CMD_CUSTOM = "customize"  # SwitchBotアプリで学習させたボタン(ボタ
 CMD_STANDARD = "command"  # 標準コマンド(turnOn など)
 COMMAND_TYPES = (CMD_CUSTOM, CMD_STANDARD)
 
-SLUG_PREFIX = "switchbot_"
+SLUG_PREFIX = "ir_sb_cloud_"  # ボタンのエンティティIDの接頭句: button.ir_sb_cloud_...
 
 PANEL_URL = "switchbot-ir"
 STATIC_URL = "/switchbot_ir_static"
-PANEL_VERSION = "1.0.0"
+PANEL_VERSION = "2.0.0"
 
 STORAGE_KEY = DOMAIN
 
 STORAGE_VERSION = 1
+
+# HAの画面での変更を取り込む処理(レジストリ更新イベントの購読)
+CHANGE_DEBOUNCE = 1  # 変更イベントをまとめて処理するまでの待ち時間(秒)
+RECREATE_DELAY = 2  # HAでエンティティが削除されてから、再作成するまでの待ち時間(秒)

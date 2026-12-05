@@ -7,8 +7,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
 from homeassistant.components import persistent_notification
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from . import references
@@ -21,6 +24,7 @@ from .api import (
     SwitchBotRateLimitError,
 )
 from .const import (
+    CHANGE_DEBOUNCE,
     CMD_CUSTOM,
     CMD_STANDARD,
     COMMAND_RE,
@@ -29,6 +33,7 @@ from .const import (
     DEVICE_ID_RE,
     DOMAIN,
     ICON_RE,
+    RECREATE_DELAY,
     SLUG_PREFIX,
     SLUG_RE,
 )
@@ -41,6 +46,11 @@ _LOGGER = logging.getLogger(__name__)
 T = TypeVar("T")
 
 NOTIFICATION_ID = f"{DOMAIN}_auth"
+
+def _clean_name(value: Any, limit: int) -> str:
+    """HAの画面で付けられた名前を、台帳へ入れる形に整える(制御文字を除き、長さを制限)。"""
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(value or "")).strip()[:limit]
+
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 _CRED_RE = re.compile(r"^[\x21-\x7e]{8,512}$")
@@ -90,6 +100,9 @@ class SwitchBotManager:
         )
         self.hub = ButtonHub(hass, self.press_button, self.device_for)
         self.auth_failed = False
+        # HAの画面での変更を取り込む処理の、待機中のタイマー
+        self._import_unsub: Callable[[], None] | None = None
+        self._recreate: dict[str, Callable[[], None]] = {}
 
     def device_for(self, item: dict[str, Any]) -> dict[str, Any]:
         """ボタンは、そのリモコンのデバイスにまとめる。"""
@@ -97,13 +110,221 @@ class SwitchBotManager:
         meta = self._remote_map().get(did) or {}
         return {
             "identifiers": {(DOMAIN, did)},
-            "name": meta.get("name") or did,
+            "name": self.ledger.group_names.get(did) or meta.get("name") or did,
             "manufacturer": "SwitchBot",
             "model": meta.get("remote_type") or "IR Remote",
         }
 
+    def _base_name(self, item: dict[str, Any]) -> str:
+        """クラウドの名前(HAの画面で名前を付ける前の、元の名前)。"""
+        did = item["device_id"]
+        return (self._remote_map().get(did) or {}).get("name") or did
+
     async def async_setup(self) -> None:
         await self.ledger.async_load()
+
+    # ------------------------------------------- HAの画面での変更との同期
+    # 方針: 名前・アイコンは、HAの画面での変更を正として台帳へ取り込む。パネルでの変更は、HA側の
+    # 上書きを外して揃える。HAでエンティティが削除されたら再作成する(台帳が登録内容の保管庫のため)。
+    # 台帳にないのにHAに残っているエンティティは、自動では消さず、パネルから削除を選ばせる。
+    # リモコン名は、クラウドの名前が元になる。HAの画面で名前を付けると、その名前を台帳に保存して優先する
+    # (HAの画面で名前の欄を空にすると、クラウドの名前に戻る)。
+
+    def _log_change(self, text: str) -> None:
+        """HAの画面での変更の同期の結果を、ログに残す(パネルには、表示しない)。"""
+        _LOGGER.info("HAでの変更の同期: %s", text)
+
+    def start_listeners(self) -> list[Callable[[], None]]:
+        """レジストリの更新イベントを購読する。戻り値は、購読解除の関数。"""
+        return [
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_entity_event),
+            self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._on_device_event),
+        ]
+
+    @callback
+    def async_shutdown(self) -> None:
+        if self._import_unsub is not None:
+            self._import_unsub()
+            self._import_unsub = None
+        for unsub in self._recreate.values():
+            unsub()
+        self._recreate.clear()
+
+    @callback
+    def _on_entity_event(self, event: Event) -> None:
+        data = event.data
+        action = data.get("action")
+        entity_id = data.get("entity_id")
+        if not entity_id:
+            return
+        if action == "update":
+            if not ({"name", "icon"} & set(data.get("changes") or {})):
+                return
+            entry = er.async_get(self.hass).async_get(entity_id)
+            if entry is not None and entry.platform == DOMAIN:
+                self._schedule_import()
+        elif action == "remove":
+            key = self.hub.key_for_entity_id(entity_id)
+            if key is not None and key in self.ledger.buttons:
+                self._schedule_recreate(key)
+
+    @callback
+    def _on_device_event(self, event: Event) -> None:
+        data = event.data
+        if data.get("action") != "update" or "name_by_user" not in (data.get("changes") or {}):
+            return
+        device = dr.async_get(self.hass).async_get(data.get("device_id", ""))
+        if device is not None and any(i[0] == DOMAIN for i in device.identifiers):
+            self._schedule_import()
+
+    @callback
+    def _schedule_import(self) -> None:
+        if self._import_unsub is not None:
+            return
+
+        @callback
+        def _run(_now) -> None:  # noqa: ANN001
+            self._import_unsub = None
+            try:
+                self.import_ha_changes()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("HAでの変更の取り込みに失敗しました")
+
+        self._import_unsub = async_call_later(self.hass, CHANGE_DEBOUNCE, _run)
+
+    @callback
+    def _schedule_recreate(self, key: str) -> None:
+        if key in self._recreate:
+            return
+
+        @callback
+        def _run(_now) -> None:  # noqa: ANN001
+            self._recreate.pop(key, None)
+            item = self.ledger.buttons.get(key)
+            if item is None or self.hub.entity_id(key) is not None:
+                return
+            try:
+                self.hub.add(key, item)
+                self._log_change(f"HAで削除された {self._eid(key)} を、再作成しました")
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("ボタン %s の再作成に失敗しました", key)
+
+        self._recreate[key] = async_call_later(self.hass, RECREATE_DELAY, _run)
+
+    def _groups(self) -> dict[str, dict[str, Any]]:
+        """HAのデバイス(1つのリモコン)ごとに、そのボタンを1つ(名前の取得用)。"""
+        groups: dict[str, dict[str, Any]] = {}
+        for b in self.ledger.buttons.values():
+            groups.setdefault(b["device_id"], b)
+        return groups
+
+    def _prune_group_names(self) -> None:
+        live = set(self._groups())
+        for gid in [g for g in self.ledger.group_names if g not in live]:
+            self.ledger.del_group_name(gid)
+
+    def _collect_ha_changes(self) -> list[dict[str, Any]]:
+        """HA側で上書きされた名前・アイコンのうち、台帳へ取り込めるものを集める。
+
+        取り込めないもの(空・不正なアイコン)は含めない(パネルに警告が残る)。
+        """
+        found: list[dict[str, Any]] = []
+        for gid, item in self._groups().items():
+            info = self.device_for(item)
+            current = info["name"]
+            ha_name = self.hub.device_user_name(info)
+            if ha_name:
+                new = _clean_name(ha_name, 100)
+                if new and new != current:
+                    found.append(
+                        {"kind": "device", "id": gid, "field": "name", "label": current, "old": current, "new": new}
+                    )
+            elif gid in self.ledger.group_names and self.hub.device_exists(info):
+                # HAの画面で名前の上書きが外された: クラウドの名前に戻す
+                base = self._base_name(item)
+                found.append(
+                    {"kind": "device", "id": gid, "field": "reset", "label": current, "old": current, "new": base}
+                )
+        for key, b in self.ledger.buttons.items():
+            ha = self.hub.ha_changes(key, b, self.device_for(b)["name"])
+            name = _clean_name(ha.get("name"), 80)
+            if name and name != b["alias"]:
+                found.append(
+                    {"kind": "button", "id": key, "field": "name", "label": self._eid(key), "old": b["alias"], "new": name}
+                )
+            icon = ha.get("icon", "")
+            if icon and ICON_RE.match(icon) and icon != (b.get("icon") or ""):
+                found.append(
+                    {"kind": "button", "id": key, "field": "icon", "label": self._eid(key), "old": b.get("icon") or "", "new": icon}
+                )
+        return found
+
+    def _apply_changes(self, changes: list[dict[str, Any]]) -> list[str]:
+        """集めた変更を、台帳とエンティティへ反映し、履歴に残す。反映した内容の説明を返す。"""
+        texts: list[str] = []
+        devices_changed = False
+        for c in changes:
+            if c["kind"] != "device":
+                continue
+            if c["field"] == "name":
+                self.ledger.set_group_name(c["id"], c["new"])
+                texts.append(f"リモコン名: 「{c['old']}」→「{c['new']}」")
+            else:
+                self.ledger.del_group_name(c["id"])
+                texts.append(f"リモコン名の上書きが外されたので、元の名前「{c['new']}」に戻しました")
+            devices_changed = True
+        per_key: dict[str, dict[str, str]] = {}
+        for c in changes:
+            if c["kind"] == "button":
+                per_key.setdefault(c["id"], {})[c["field"]] = c["new"]
+        for key, upd in per_key.items():
+            b = self.ledger.buttons.get(key)
+            if b is None:
+                continue
+            item = dict(b)
+            parts = []
+            if "name" in upd:
+                item["alias"] = upd["name"]
+                parts.append(f"名前「{b['alias']}」→「{upd['name']}」")
+            if "icon" in upd:
+                item["icon"] = upd["icon"]
+                parts.append(f"アイコン「{b.get('icon') or 'なし'}」→「{upd['icon']}」")
+            self.ledger.set_button(key, item)
+            self.hub.update(key, item)
+            texts.append(f"{self._eid(key)}: " + "、".join(parts))
+        if devices_changed:
+            self.hub.sync_devices(self.ledger.buttons)
+        for text in texts:
+            self._log_change(f"HAでの変更を取り込みました: {text}")
+        return texts
+
+    def import_ha_changes(self) -> list[str]:
+        changes = self._collect_ha_changes()
+        return self._apply_changes(changes) if changes else []
+
+    def reconcile(self) -> None:
+        """起動時の突き合わせ。HAが止まっていた間の変更も、ここで拾う。"""
+        try:
+            self.import_ha_changes()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("台帳とHAの突き合わせに失敗しました")
+
+    def sync_state(self) -> dict[str, Any]:
+        return {
+            "orphans": self.hub.orphans(self.ledger.buttons),
+        }
+
+    def delete_orphans(self, entity_ids: list[str] | None) -> int:
+        """台帳にないエンティティを、HAから削除する(entity_ids が None なら全て)。"""
+        targets = (
+            entity_ids
+            if entity_ids is not None
+            else [o["entity_id"] for o in self.hub.orphans(self.ledger.buttons)]
+        )
+        count = sum(1 for eid in targets if self.hub.remove_orphan(eid, self.ledger.buttons))
+        if count:
+            self._log_change(f"台帳にないエンティティ{count}件を、HAから削除しました")
+        return count
 
     # ------------------------------------------------------------ cloud access
 
@@ -295,7 +516,9 @@ class SwitchBotManager:
                 {
                     "key": key,
                     "entity_id": self._eid(key),
-                    "area_id": self.hub.area_of(key),
+                    "ha_changes": self.hub.ha_changes(key, b, self.device_for(b)["name"]),
+                    "disabled": self.hub.is_disabled(key),
+                    "group_area_id": self.hub.device_area(self.device_for(b)),
                     "alias": b["alias"],
                     "icon": b.get("icon") or "",
                     "device_id": b["device_id"],
@@ -303,6 +526,10 @@ class SwitchBotManager:
                     "command_type": b["command_type"],
                     "command": b["command"],
                     "parameter": b["parameter"],
+                    # パネルの一覧で、リモコンごとにまとめるための項目
+                    "group_id": b["device_id"],
+                    "group_name": self.device_for(b)["name"],
+                    "group_sub": (meta or {}).get("remote_type") or "",
                 }
             )
         return out
@@ -329,10 +556,8 @@ class SwitchBotManager:
         slug: str,
         alias: str,
         icon: str,
-        area_id: str | None = None,
     ) -> dict[str, Any]:
         alias, icon = self._check_fields(alias, icon)
-        area_id = self._check_area(area_id)
         if not SLUG_RE.match(slug or ""):
             raise ManagerError("IDは小文字英数字とアンダースコアで入力してください(40文字以内)")
         d, t, c, p = self._check_command(device_id, command_type, command, parameter)
@@ -358,8 +583,6 @@ class SwitchBotManager:
         }
         self.ledger.set_button(key, item)
         self.hub.add(key, item)
-        if area_id:
-            self.hub.set_area(key, area_id)
         return {"key": key, "entity_id": self._eid(key)}
 
     async def update_button(
@@ -371,10 +594,8 @@ class SwitchBotManager:
         command_type: str,
         command: str,
         parameter: str,
-        area_id: str | None = None,
     ) -> dict[str, Any]:
         alias, icon = self._check_fields(alias, icon)
-        area_id = self._check_area(area_id)
         d, t, c, p = self._check_command(device_id, command_type, command, parameter)
         current = self.ledger.buttons.get(key)
         if current is None:
@@ -393,16 +614,15 @@ class SwitchBotManager:
             "parameter": p,
         }
         self.ledger.set_button(key, item)
-        self.hub.update(key, item)
-        if area_id is not None:
-            self.hub.set_area(key, area_id)
+        self.hub.update(key, item, align=True)
         return {"key": key, "entity_id": self._eid(key)}
 
     async def delete_button(self, key: str) -> dict[str, Any]:
         if key not in self.ledger.buttons:
             raise ManagerError(f"button.{key} が見つかりません", status=404)
+        self.ledger.del_button(key)  # 先に台帳から消す(HA側の削除と誤認して再作成しないため)
         result = self.hub.remove(key)
-        self.ledger.del_button(key)
+        self._prune_group_names()
         return {"ok": True, "entity": result}
 
     async def button_references(self, key: str) -> list[dict[str, Any]]:
@@ -410,8 +630,19 @@ class SwitchBotManager:
             references.search_references, self.hass.config.config_dir, self._eid(key)
         )
 
+    async def set_group_area(self, group_id: str, area_id: str) -> dict[str, Any]:
+        """リモコン(HAのデバイス)のエリアを設定する。ボタンは、デバイスのエリアを引き継ぐ。"""
+        area_id = self._check_area(area_id or "") or ""
+        item = next((b for b in self.ledger.buttons.values() if b["device_id"] == group_id), None)
+        if item is None:
+            raise ManagerError("リモコンが見つかりません", status=404)
+        self.hub.set_device_area(self.device_for(item), area_id)
+        return {"group_id": group_id, "area_id": area_id}
+
     async def press_button(self, key: str) -> None:
         b = self.ledger.buttons.get(key)
         if b is None:
             raise ManagerError("ボタンが見つかりません", status=404)
+        if self.hub.is_disabled(key):
+            raise ManagerError("このボタンは、HAで無効化されています。HAで有効にしてください", status=409)
         await self.send(b["device_id"], b["command"], b["command_type"], b["parameter"])

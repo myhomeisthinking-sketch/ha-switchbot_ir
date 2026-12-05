@@ -19,6 +19,8 @@ class Ledger:
         self.usage: dict[str, Any] = {}
         # key -> {"alias", "icon", "device_id", "command_type", "command", "parameter"}
         self.buttons: dict[str, dict[str, Any]] = {}
+        # HAの画面で付けたリモコン名(キー: リモコンのID)。クラウドの名前より優先する
+        self.group_names: dict[str, str] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -27,6 +29,7 @@ class Ledger:
         self.cache = data.get("cache") or {}
         self.usage = data.get("usage") or {}
         self.buttons = data.get("buttons") or {}
+        self.group_names = data.get("group_names") or {}
 
     def _save(self) -> None:
         self._store.async_delay_save(
@@ -36,6 +39,7 @@ class Ledger:
                 "cache": self.cache,
                 "usage": self.usage,
                 "buttons": self.buttons,
+                "group_names": self.group_names,
             },
             1,
         )
@@ -67,3 +71,11 @@ class Ledger:
     def del_button(self, key: str) -> None:
         self.buttons.pop(key, None)
         self._save()
+
+    def set_group_name(self, group_id: str, name: str) -> None:
+        self.group_names[group_id] = name
+        self._save()
+
+    def del_group_name(self, group_id: str) -> None:
+        if self.group_names.pop(group_id, None) is not None:
+            self._save()

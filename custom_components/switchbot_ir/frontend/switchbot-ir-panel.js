@@ -3,6 +3,9 @@
 const API = "switchbot_ir";
 const SLUG_RE = /^[a-z0-9_]{1,40}$/;
 
+const INTEGRATION = "SwitchBot IR";
+const UNIT = "リモコン";
+
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -55,14 +58,18 @@ const CMD_GROUPS = [
 const CSS_EXTRA = `
 a { color:var(--primary-color); }
 .dialog.wide { width:min(760px,100%); }
-.refgroup { margin:16px 0 0; }
-.refhead { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
-.tag { padding:1px 8px; border-radius:10px; font-size:12px; background:var(--primary-color); color:var(--text-primary-color, #fff); }
+.dialog.wide h3::before, .refhead b::before { content:""; display:inline-block; width:4px; height:1.1em; margin-right:10px; border-radius:2px; vertical-align:-.2em; background:var(--primary-color); }
+.refgroup { margin:16px 0 0; padding:14px 16px; border:1px solid var(--divider-color); border-radius:12px; }
+.refgroup.hit { border-color:var(--primary-color); }
+.refhead { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-bottom:4px; }
+.refhead b { font-size:15px; font-weight:600; }
+.tag { padding:1px 10px; border-radius:10px; font-size:12px; background:var(--primary-color); color:var(--text-primary-color, #fff); }
 .scroll { overflow-x:auto; }
 .reftable { width:100%; border-collapse:collapse; font-size:13px; }
-.reftable td { padding:6px 8px 6px 0; border-top:1px solid var(--divider-color); vertical-align:top; }
-.reftable td:last-child { text-align:right; white-space:nowrap; }
-.reftable code { font-family:monospace; font-size:13px; }
+.reftable td { padding:8px 8px 8px 0; border-top:1px solid var(--divider-color); vertical-align:middle; }
+.reftable td:last-child { padding-right:0; text-align:right; white-space:nowrap; }
+.reftable code { font-family:monospace; font-size:13px; font-weight:600; }
+.reftable button { min-height:30px; padding:0 12px; font-size:12px; }
 `;
 
 const TYPE_UI = {
@@ -92,66 +99,96 @@ const CSS = `
 header { display:flex; align-items:center; gap:8px; height:56px; padding:0 12px;
   background:var(--app-header-background-color, var(--primary-color)); color:var(--app-header-text-color, #fff); }
 h1 { margin:0; font-size:20px; font-weight:400; }
-main { max-width:860px; margin:0 auto; padding:4px 16px 64px; }
-section { padding:22px 0; border-bottom:1px solid var(--divider-color); }
-section:last-child { border-bottom:0; }
-h2 { margin:0 0 12px; font-size:16px; font-weight:500; }
-h3 { margin:0 0 12px; font-size:18px; font-weight:500; }
+main { max-width:860px; margin:0 auto; padding:16px 16px 64px; }
+section { margin:16px 0; padding:20px; border:1px solid var(--divider-color); border-radius:14px; background:var(--card-background-color); }
+h2 { margin:0 0 14px; font-size:16px; font-weight:600; }
+h2::before { content:""; display:inline-block; width:4px; height:1.1em; margin-right:10px; border-radius:2px; vertical-align:-.2em; background:var(--primary-color); }
+h3 { margin:0 0 12px; font-size:18px; font-weight:600; }
 p { margin:0 0 10px; line-height:1.6; }
-label { display:block; margin:14px 0 4px; font-size:13px; color:var(--secondary-text-color); }
+label { display:block; margin:16px 0 6px; font-size:12px; font-weight:600; color:var(--primary-text-color); }
 .hint, .state, .sub { color:var(--secondary-text-color); font-size:13px; }
 .warn { color:var(--warning-color, #b26a00); }
 .err { color:var(--error-color); min-height:18px; font-size:13px; }
 .empty { color:var(--secondary-text-color); }
-button { font:inherit; min-height:36px; padding:6px 14px; border-radius:8px; cursor:pointer;
-  border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
-button.primary { background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; }
+button { font:inherit; font-size:13px; min-height:36px; padding:0 16px; border-radius:18px; cursor:pointer;
+  border:1px solid var(--divider-color); background:transparent; color:var(--primary-text-color); }
+button.primary { background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; font-weight:600; }
 button.danger { color:var(--error-color); }
 button:disabled { opacity:.5; cursor:default; }
+.actions button, .gactions button { min-height:30px; padding:0 12px; font-size:12px; }
+.dialog .actions button { min-height:36px; padding:0 16px; font-size:13px; }
 :host(.working) button { pointer-events:none; opacity:.6; }
 :focus-visible { outline:2px solid var(--primary-color); outline-offset:2px; }
-input, select { font:inherit; box-sizing:border-box; width:100%; min-height:36px; padding:6px 10px; border-radius:8px;
+input, select { font:inherit; box-sizing:border-box; width:100%; min-height:42px; padding:0 12px; border-radius:10px;
   border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
 input.invalid { border-color:var(--error-color); }
 .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .row select { flex:1 1 220px; width:auto; }
 .idrow { display:flex; }
-.prefix { display:flex; align-items:center; padding:0 10px; white-space:nowrap; font-family:monospace; color:var(--secondary-text-color);
-  background:var(--secondary-background-color); border:1px solid var(--divider-color); border-right:0; border-radius:8px 0 0 8px; }
-.idrow input { border-radius:0 8px 8px 0; font-family:monospace; }
-.banner { padding:10px 12px; border-radius:8px; margin:10px 0; background:var(--secondary-background-color); line-height:1.6; }
+.prefix { display:flex; align-items:center; padding:0 12px; white-space:nowrap; font-family:monospace; color:var(--secondary-text-color);
+  background:var(--secondary-background-color); border:1px solid var(--divider-color); border-right:0; border-radius:10px 0 0 10px; }
+.idrow input { border-radius:0 10px 10px 0; font-family:monospace; }
+.facts { display:flex; flex-wrap:wrap; gap:6px 18px; margin:14px 0 10px; font-variant-numeric:tabular-nums; }
+.banner { padding:10px 14px; border-radius:10px; margin:12px 0; background:var(--secondary-background-color); line-height:1.6; }
 .banner.warn { border-left:4px solid var(--warning-color, #b26a00); }
+.banner.ok { border-left:4px solid var(--success-color, #2e7d32); }
 .list { list-style:none; margin:0; padding:0; }
-.list li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--divider-color); }
+.list li { display:flex; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--divider-color); }
 .list li:first-child { border-top:0; }
-.list ha-icon { flex:none; color:var(--secondary-text-color); }
+.list ha-icon { flex:none; display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%;
+  background:var(--secondary-background-color); color:var(--primary-color); --mdc-icon-size:18px; }
 .list .main { flex:1; min-width:0; }
-.list .name { font-weight:500; overflow-wrap:anywhere; }
+.list .name { font-weight:600; overflow-wrap:anywhere; }
 .meta { display:flex; flex-wrap:wrap; gap:2px 14px; }
 .actions { display:flex; flex:none; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.chip { margin:0 6px 6px 0; min-height:30px; padding:0 12px; font-size:12px; border-radius:16px; }
 #msg { position:sticky; top:0; z-index:5; }
 .toast { padding:10px 16px; white-space:pre-line; line-height:1.5; background:var(--primary-text-color); color:var(--primary-background-color); }
 .toast.error { background:var(--error-color); color:#fff; }
 .toast.warn { background:var(--warning-color, #b26a00); color:#fff; }
 .backdrop { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,.5); }
-.dialog { width:min(480px,100%); max-height:90vh; overflow:auto; padding:20px; border-radius:12px;
+.dialog { width:min(480px,100%); max-height:90vh; overflow:auto; padding:24px; border-radius:14px;
   background:var(--card-background-color); color:var(--primary-text-color); }
 .dialog .actions { margin-top:20px; justify-content:flex-end; }
+.dialog .actions .left { margin-right:auto; }
 .refs { margin:8px 0; padding-left:18px; font-size:13px; overflow-wrap:anywhere; }
 ol.steps { margin:0 0 8px; padding-left:22px; line-height:1.8; }
 .note { margin:0 0 12px; font-size:13px; line-height:1.6; color:var(--secondary-text-color); }
-details { margin-top:16px; padding:0 12px; border:1px solid var(--divider-color); border-radius:8px; }
-summary { padding:10px 0; font-weight:500; cursor:pointer; }
+.idlabel { padding:4px 0; font-family:monospace; font-size:15px; }
+details { margin-top:16px; padding:0 14px; border:1px solid var(--divider-color); border-radius:10px; }
+summary { padding:10px 0; font-weight:600; cursor:pointer; }
 details[open] > summary { margin-bottom:2px; }
-@media (max-width:560px) { .list li { flex-wrap:wrap; } .actions { width:100%; justify-content:flex-start; } }
+.explain { margin:12px 0 10px; font-size:13px; line-height:1.6; color:var(--secondary-text-color); }
+.explain dt { margin-top:8px; font-weight:600; color:var(--primary-text-color); }
+.explain dd { margin:2px 0 0; }
+.chip[aria-pressed="true"] { background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; }
+@media (max-width:560px) { main { padding-inline:12px; } section { padding:16px; } .list li { flex-wrap:wrap; } .actions { width:100%; justify-content:flex-start; } }
 .pick { margin-top:16px; }
+.group { margin-top:12px; }
+details.group { padding:0; overflow:hidden; border-radius:12px; }
+details.group > summary { list-style:none; cursor:pointer; }
+details.group > summary::-webkit-details-marker { display:none; }
+details.group > .banner { margin:0 16px 12px; }
+details.group > .empty { margin:0; padding:0 16px 14px; }
+.ghead { display:flex; justify-content:space-between; align-items:center; gap:8px 12px; flex-wrap:wrap; padding:14px 16px; margin:0; }
+.ghead .gtitle { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 2px; }
+.ghead .gactions { display:flex; gap:8px; flex-wrap:wrap; }
+.chev { display:inline-block; width:16px; color:var(--secondary-text-color); }
+.chev::before { content:""; display:inline-block; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg); }
+details[open] > summary .chev::before { transform:rotate(45deg); }
+details.group .list li { padding:12px 16px; }
+details.group .list li:first-child { border-top:1px solid var(--divider-color); }
+details.group .meta { gap:4px 6px; margin-top:2px; }
+details.group .meta > span:first-child { flex-basis:100%; font-family:monospace; }
+details.group .meta > span:not(:first-child) { padding:0 10px; border-radius:10px; background:var(--secondary-background-color); }
+textarea.yaml { box-sizing:border-box; width:100%; margin-top:8px; padding:10px; border:1px solid var(--divider-color); border-radius:10px; background:var(--card-background-color); color:var(--primary-text-color); font-family:monospace; font-size:12px; line-height:1.5; resize:vertical; }
 `;
 
 class SwitchBotIrPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.s = { st: null, remotes: [], remErr: "", sel: "", regIcon: "", regArea: "", aliasTouched: false, buttons: [], buttonsErr: "", modal: null, ref: null };
+    this.s = { st: null, remotes: [], remErr: "", sel: "", regIcon: "", aliasTouched: false, buttons: [], buttonsErr: "", sync: { orphans: [] }, open: new Set(), modal: null, ref: null };
     this._pickers = new Set();
     this._ready = false;
     this._working = false;
@@ -189,6 +226,7 @@ class SwitchBotIrPanel extends HTMLElement {
       this._menu = m;
     }
     root.addEventListener("click", (e) => this._onClick(e));
+    root.addEventListener("toggle", (e) => this._onToggle(e), true);
     root.addEventListener("change", (e) => this._onChange(e));
     root.addEventListener("input", (e) => this._onInput(e));
     root.addEventListener("keydown", (e) => {
@@ -273,6 +311,11 @@ class SwitchBotIrPanel extends HTMLElement {
       this.s.buttons = [];
       this.s.buttonsErr = e.message;
     }
+    try {
+      this.s.sync = await this._api("GET", "sync");
+    } catch (e) {
+      // 同期状態が読めなくても、一覧は使えるようにする
+    }
     this._renderList();
   }
 
@@ -350,18 +393,18 @@ class SwitchBotIrPanel extends HTMLElement {
   _renderCloud() {
     const st = this.s.st;
     if (!st) {
-      this._sec("secCloud", `<h2>SwitchBot クラウド</h2><p class="hint">読み込み中…</p>`);
+      this._sec("secCloud", `<h2>メーカーのクラウド情報の取り込み</h2><p class="hint">読み込み中…</p>`);
       return;
     }
     if (!st.configured) {
-      this._sec("secCloud", `<h2>SwitchBot クラウド</h2><p class="empty">トークンとシークレットが未設定です。</p>
+      this._sec("secCloud", `<h2>メーカーのクラウド情報の取り込み</h2><p class="empty">トークンとシークレットが未設定です。</p>
         <div class="row"><button class="primary" data-act="editCred">トークンとシークレットを設定</button></div>`);
       return;
     }
     const state = st.fetched_at
       ? `赤外線リモコン ${esc(st.count)}台、最終取得 ${esc(new Date(st.fetched_at).toLocaleString("ja-JP"))}`
       : "まだ情報を取得していません。「情報を取得」を押してください。";
-    this._sec("secCloud", `<h2>SwitchBot クラウド</h2>
+    this._sec("secCloud", `<h2>メーカーのクラウド情報の取り込み</h2>
       <div class="row"><button${st.fetched_at ? "" : ' class="primary"'} data-act="fetch" title="クラウドに問い合わせて、赤外線リモコンの一覧を取得します(押したときだけ通信します)">情報を取得</button>
         <button data-act="editCred">設定</button></div>
       <p class="state">${state}<br>本日のAPI呼び出し(このコンポーネントの分): ${esc(st.calls_today)}/${esc(st.daily_limit)}回</p>
@@ -421,21 +464,19 @@ class SwitchBotIrPanel extends HTMLElement {
       <p class="note" id="testNote" style="margin:6px 0 0">${TEST_NOTE}</p>
       <div class="banner" style="margin-top:16px">ボタンとして登録できます。</div>
       <label for="slug">エンティティID</label>
-      <div class="idrow"><span class="prefix">button.switchbot_</span>
+      <div class="idrow"><span class="prefix">button.ir_sb_cloud_</span>
         <input id="slug" placeholder="tv_power" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40"></div>
       <div class="err" id="slugErr"></div>
       <p class="hint">「機器_操作」の形で入力します(例 tv_power、aircon_cool_26)。</p>
       <div id="aliasRow"><label for="alias">アクション名称</label>
-        <p class="note" style="margin:0 0 6px">ダッシュボードの登録時に表示される名称、アイコン、エリアを以下に入力してください。</p>
+        <p class="note" style="margin:0 0 6px">ダッシュボードの登録時に表示される名称とアイコンを以下に入力してください。</p>
         <input id="alias" placeholder="テレビ 電源" maxlength="80"></div>
-      <div id="regIconSlot" class="pick"></div><div id="regAreaSlot" class="pick"></div>
+      <div id="regIconSlot" class="pick"></div>
       <div class="row" style="margin-top:16px"><button class="primary" data-act="register">ボタンを追加</button></div>`;
     this._sec("secRemote", html);
     this._applyTypeUi(MAIN_IDS);
     const slot = this.shadowRoot.getElementById("regIconSlot");
     if (slot) this._iconField(slot, this.s.regIcon, (v) => { this.s.regIcon = v; });
-    const aslot = this.shadowRoot.getElementById("regAreaSlot");
-    if (aslot) this._areaField(aslot, this.s.regArea, (v) => { this.s.regArea = v; });
   }
 
   _cmdText(s) {
@@ -445,24 +486,135 @@ class SwitchBotIrPanel extends HTMLElement {
   }
 
   _renderList() {
-    const { buttons, buttonsErr } = this.s;
-    let html = `<h2>登録済みのボタン</h2>`;
+    const { buttonsErr } = this.s;
+    let html = `<h2>登録済みのボタン</h2>${this._listToolbar()}${this._syncHtml()}`;
     if (buttonsErr) {
       html += `<div class="banner warn">${esc(buttonsErr)}</div>`;
-    } else if (!buttons.length) {
-      html += `<p class="empty">まだボタンがありません。リモコンを選んでボタンを登録すると、ここに並びます。</p>`;
     } else {
-      html += `<ul class="list">${buttons.map((s) => `<li>
+      const groups = this._groups();
+      if (!groups.length) html += `<p class="empty">まだボタンがありません。リモコンを選んでボタンを登録すると、ここに並びます。</p>`;
+      else html += groups.map((g) => this._groupHtml(g)).join("");
+    }
+    this._sec("secList", html);
+  }
+
+
+  // ---- 台帳とHAの突き合わせ(台帳にないエンティティ) ----------
+  _syncHtml() {
+    const sy = this.s.sync || {};
+    let html = "";
+    if (sy.orphans && sy.orphans.length) {
+      html += `<div class="banner warn">HAには残っていますが、パネルに登録のないボタンが${esc(sy.orphans.length)}個あります。不要であれば、削除してください。
+        <ul class="list">${sy.orphans.map((o) => `<li><div class="main"><div class="name">${esc(o.name)}</div><div class="sub">${esc(o.entity_id)}</div></div>
+          <div class="actions"><button class="danger" data-act="orphanDelete" data-eid="${esc(o.entity_id)}">削除</button></div></li>`).join("")}</ul>
+        ${sy.orphans.length > 1 ? `<div class="row"><button class="danger" data-act="orphanDeleteAll">すべて削除</button></div>` : ""}</div>`;
+    }
+    return html;
+  }
+
+  _rowHtml(s) {
+    return `<li>
         <ha-icon icon="${esc(s.icon || "mdi:remote")}"></ha-icon>
         <div class="main"><div class="name">${esc(s.alias)}</div>
+          ${s.disabled ? `<div class="sub warn">HAで無効化中(パネルからは送信できません)</div>` : ""}
           <div class="sub meta"><span>${esc(s.entity_id)}</span><span>${esc(s.label || (s.device_id ? `リモコンID ${s.device_id.slice(0, 12)}…(一覧にありません)` : ""))}</span><span>${esc(this._cmdText(s))}</span></div>
           ${s.device_id && s.command ? "" : `<div class="sub warn">ボタン情報を読み取れません</div>`}
           </div>
-        <div class="actions"><button data-act="sendButton" data-key="${esc(s.key)}">送信</button>
+        <div class="actions"><button data-act="sendButton" data-key="${esc(s.key)}"${s.disabled ? " disabled" : ""}>送信</button>
           <button data-act="editButton" data-key="${esc(s.key)}">編集</button>
-          <button class="danger" data-act="deleteButton" data-key="${esc(s.key)}">削除</button></div></li>`).join("")}</ul>`;
+          <button class="danger" data-act="deleteButton" data-key="${esc(s.key)}">削除</button></div></li>`;
+  }
+
+  // ---- 機器ごとの一覧とダッシュボード用カード ------------------------------------
+  _areaName(id) {
+    const a = this._hass && this._hass.areas && this._hass.areas[id];
+    return a ? a.name : id;
+  }
+
+  _groups() {
+    const map = new Map();
+    for (const b of this.s.buttons) {
+      const id = b.group_id || "_";
+      if (!map.has(id)) map.set(id, { id, name: b.group_name || "(不明)", sub: b.group_sub || "", area: "", buttons: [] });
+      map.get(id).buttons.push(b);
+      if (b.group_area_id) map.get(id).area = b.group_area_id;
     }
-    this._sec("secList", html);
+    return [...map.values()].sort((a, c) => a.name.localeCompare(c.name, "ja"));
+  }
+
+
+  // HAの画面で変更された名前・アイコンを知らせる(HAは、変更した値を優先して表示するため、
+  // パネルで直しても、HAの表示は変わらない)
+  _haWarnHtml(g) {
+    const where = `「設定 > デバイスとサービス > ${INTEGRATION}」`;
+    let html = "";
+    const withDev = g.buttons.find((b) => b.ha_changes && b.ha_changes.device_name);
+    if (withDev) {
+      html += `<div class="banner warn">HAで変更された${UNIT}名「${esc(withDev.ha_changes.device_name)}」を、取り込めていません。${where}で名前の欄を空にして保存すると、「${esc(g.name)}」に戻ります。</div>`;
+    }
+    const changed = g.buttons.filter((b) => b.ha_changes && (b.ha_changes.name || b.ha_changes.icon));
+    if (changed.length) {
+      html += `<div class="banner warn">HAで変更された名前・アイコンを、取り込めていないボタンが${esc(changed.length)}個あります(使えないアイコン形式の可能性があります)。${where}で、名前・アイコンの欄を空にして保存すると、パネルの値に戻ります。
+        <ul class="refs">${changed.map((b) => `<li>${esc(b.entity_id)}: ${[
+          b.ha_changes.name ? `名前「${esc(b.ha_changes.name)}」(元: ${esc(b.alias)})` : "",
+          b.ha_changes.icon ? `アイコン「${esc(b.ha_changes.icon)}」(元: ${esc(b.icon || "なし")})` : "",
+        ].filter(Boolean).join("、")}</li>`).join("")}</ul></div>`;
+    }
+    return html;
+  }
+
+  _listToolbar() { return ""; }
+
+  _groupActions(g) {
+    return `<button data-act="groupArea" data-group="${esc(g.id)}">エリアを設定</button>`;
+  }
+
+  _groupHtml(g) {
+    const n = g.buttons.length;
+    const warn = this._haWarnHtml(g);
+    const open = this.s.open.has(g.id);
+    return `<details class="group" data-gid="${esc(g.id)}"${open ? " open" : ""}><summary class="ghead">
+        <div class="gtitle"><span class="chev"></span><b>${esc(g.name)}</b>${g.sub ? `<span class="sub"> ${esc(g.sub)}</span>` : ""}<span class="sub"> ・${esc(n)}個</span>${g.area ? `<span class="sub"> ・エリア: ${esc(this._areaName(g.area))}</span>` : ""}${warn ? `<span class="sub warn"> ・要確認</span>` : ""}</div>
+        <div class="gactions">${n ? `<button data-act="cardGen" data-group="${esc(g.id)}">カードを生成</button>` : ""}${this._groupActions(g)}</div></summary>
+      ${warn}
+      ${n ? `<ul class="list">${g.buttons.map((s) => this._rowHtml(s)).join("")}</ul>` : `<p class="empty">この機器には、まだボタンがありません。</p>`}</details>`;
+  }
+
+  // ダッシュボード(Lovelace)用: 垂直スタックの中に、機器名をタイトルにしたエンティティカードを置く。
+  // ボタンはエンティティとして並べ、表示名は、エンティティの名前にする(name: type: entity)
+  _cardYaml(g) {
+    // YAMLの値: 安全な文字列は、そのまま。記号などを含むときだけ、引用符で囲む
+    const plain = /^[^\s\-?:,[\]{}#&*!|>'"%@`][^:#]*$/u;
+    const reserved = /^(true|false|null|yes|no|on|off|y|n|~|[0-9.+-]+)$/i;
+    const y = (v) => {
+      const t = String(v);
+      return plain.test(t) && !/\s$/.test(t) && !reserved.test(t) ? t : JSON.stringify(t);
+    };
+    const lines = ["type: vertical-stack", "cards:", "  - type: entities", `    title: ${y(g.name)}`, "    entities:"];
+    for (const b of g.buttons) lines.push(`      - entity: ${b.entity_id}`, "        name:", "          type: entity");
+    return lines.join("\n") + "\n";
+  }
+
+  _fillCard() {
+    const m = this.s.modal;
+    const ta = this.shadowRoot.getElementById("cardYaml");
+    const g = this._groups().find((x) => x.id === (m && m.gid));
+    if (ta && g) ta.value = this._cardYaml(g);
+  }
+
+  _copyCard() {
+    const ta = this.shadowRoot.getElementById("cardYaml");
+    if (!ta) return;
+    const done = () => this._toast("コピーしました");
+    const fallback = () => {
+      ta.focus();
+      ta.select();
+      let okCopy = false;
+      try { okCopy = document.execCommand("copy"); } catch (e) { okCopy = false; }
+      if (okCopy) done(); else this._toast("コピーできませんでした。テキストを選んで、コピーしてください", "error");
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(ta.value).then(done, fallback);
+    else fallback();
   }
 
   // ----------------------------------------------------------------- modals
@@ -498,9 +650,9 @@ class SwitchBotIrPanel extends HTMLElement {
       inner = `<h3>${esc(m.entity_id)} を編集</h3>
         <p class="hint">エンティティIDの変更は、HAの「設定 → デバイスとサービス → エンティティ」から行ってください。</p>
         <div id="eAliasRow"><label for="eAlias">アクション名称</label>
-          <p class="note" style="margin:0 0 6px">ダッシュボードの登録時に表示される名称、アイコン、エリアを以下に入力してください。</p>
+          <p class="note" style="margin:0 0 6px">ダッシュボードの登録時に表示される名称とアイコンを以下に入力してください。</p>
           <input id="eAlias" value="${esc(m.alias)}" maxlength="80"></div>
-        <div id="eIconSlot" class="pick"></div><div id="eAreaSlot" class="pick"></div>
+        <div id="eIconSlot" class="pick"></div>
         <label for="eRemote">送信先のリモコン</label><select id="eRemote">${this._remoteOptions(m.device_id)}</select>
         <label for="eType">種別</label><select id="eType">${this._typeOptions(m.command_type)}</select>
         <label for="eCmd" id="eCmdLabel">ボタン名</label>
@@ -511,6 +663,17 @@ class SwitchBotIrPanel extends HTMLElement {
         <div class="row" style="margin-top:12px"><button data-act="modalTestSel">このボタンをテスト送信</button></div>
         <p class="note" id="eTestNote" style="margin:6px 0 0">${TEST_NOTE}</p>
         <div class="actions"><button data-act="modalClose">キャンセル</button><button class="primary" data-act="modalSaveButton">保存</button></div>`;
+    } else if (m.type === "groupArea") {
+      inner = `<h3>エリアの設定: ${esc(m.name)}</h3>
+        <p class="hint">このリモコンのボタンは、すべて同じエリアになります。HAの「設定 > デバイスとサービス」で、デバイスのエリアを変えた場合も、同じです。</p>
+        <div id="gAreaSlot" class="pick"></div>
+        <div class="actions"><button data-act="modalClose">キャンセル</button><button class="primary" data-act="modalSaveGroupArea">保存</button></div>`;
+    } else if (m.type === "card") {
+      const g = this._groups().find((x) => x.id === m.gid);
+      inner = `<h3>ダッシュボード用カード: ${esc(g ? g.name : "")}</h3>
+        <p class="hint">下のYAMLを、ダッシュボードの編集 →「カードを追加」→「手動」に貼り付けてください。ボタンは、登録順に並びます。並びを変えるときは、YAMLの順序を入れ替えてください。ボタンの表示は、エンティティの名前になります。</p>
+        <textarea id="cardYaml" class="yaml" readonly rows="10" spellcheck="false"></textarea>
+        <div class="actions"><button data-act="modalClose">閉じる</button><button class="primary" data-act="cardCopy">コピー</button></div>`;
     } else if (m.type === "deleteButton") {
       inner = `<h3>削除の確認</h3><p>${esc(m.entity_id)}(${esc(m.alias)})を削除します。</p>
         <div id="refsBox">${this._refsHtml(m.refs)}</div>
@@ -518,9 +681,10 @@ class SwitchBotIrPanel extends HTMLElement {
         <div class="actions"><button data-act="modalClose">キャンセル</button><button class="danger" data-act="modalConfirmDelete">削除する</button></div>`;
     }
     el.innerHTML = `<div class="backdrop" data-act="modalBackdrop"><div class="dialog" role="dialog" aria-modal="true">${inner}</div></div>`;
+    if (m.type === "card") this._fillCard();
+    if (m.type === "groupArea") this._areaField(this.shadowRoot.getElementById("gAreaSlot"), m.area, (v) => { m.area = v; });
     if (m.type === "editButton") {
       this._iconField(this.shadowRoot.getElementById("eIconSlot"), m.icon, (v) => { m.icon = v; });
-      this._areaField(this.shadowRoot.getElementById("eAreaSlot"), m.area_id, (v) => { m.area_id = v; });
       this._applyTypeUi(EDIT_IDS);
     }
   }
@@ -543,7 +707,7 @@ class SwitchBotIrPanel extends HTMLElement {
       return g.types.includes(rt);
     };
     const groups = [...CMD_GROUPS].sort((a, b) => Number(matched(b)) - Number(matched(a)));
-    const body = groups.map((g) => `<div class="refgroup">
+    const body = groups.map((g) => `<div class="refgroup${matched(g) ? " hit" : ""}">
         <div class="refhead"><b>${esc(g.title)}</b>${matched(g) ? `<span class="tag">選択中のリモコンに該当</span>` : ""}</div>
         ${g.rows.length ? `<div class="scroll"><table class="reftable"><tbody>${g.rows.map((row) => `<tr>
           <td><code>${esc(row[0])}</code></td><td>${esc(row[1])}</td><td>${esc(row[2])}</td>
@@ -580,7 +744,7 @@ class SwitchBotIrPanel extends HTMLElement {
   _onChange(e) {
     if (e.target.id === "remSel") {
       this.s.sel = e.target.value;
-      this.s.regIcon = ""; this.s.regArea = "";
+      this.s.regIcon = "";
       this.s.aliasTouched = false;
       this._renderRemote();
     } else if (e.target.id === "cmdType") {
@@ -621,10 +785,19 @@ class SwitchBotIrPanel extends HTMLElement {
     };
   }
 
+  // 機器ごとの開閉の状態を覚えておく(一覧を描き直しても、開いたままにする)
+  _onToggle(e) {
+    const d = e.target;
+    if (!d || !d.classList || !d.classList.contains("group")) return;
+    if (d.open) this.s.open.add(d.dataset.gid);
+    else this.s.open.delete(d.dataset.gid);
+  }
+
   _onClick(e) {
     const t = e.target.closest("[data-act]");
     if (!t) return;
     const act = t.dataset.act;
+    if (t.closest("summary")) e.preventDefault(); // 見出しの中のボタンでは、開閉しない
     if (t.tagName === "A") e.preventDefault();
     if (act === "refBackdrop") {
       if (e.target === t) this._closeRef();
@@ -637,6 +810,19 @@ class SwitchBotIrPanel extends HTMLElement {
     const key = t.dataset.key;
     const s = this.s;
     const handlers = {
+      groupArea: () => {
+        const g = this._groups().find((x) => x.id === t.dataset.group);
+        if (g) this._openModal({ type: "groupArea", gid: g.id, name: g.name, area: g.area || "" });
+      },
+      modalSaveGroupArea: () => this._work(async () => {
+        const m = s.modal;
+        await this._api("PUT", `groups/${encodeURIComponent(m.gid)}/area`, { area_id: m.area || "" });
+        this._closeModal();
+        await this._loadButtons();
+        this._toast(m.area ? `「${m.name}」のエリアを設定しました` : `「${m.name}」のエリアを解除しました`);
+      }),
+      cardGen: () => this._openModal({ type: "card", gid: t.dataset.group }),
+      cardCopy: () => this._copyCard(),
       fetch: () => this._work(async () => {
         s.st = await this._api("POST", "fetch", {});
         await this._loadRemotes();
@@ -685,13 +871,23 @@ class SwitchBotIrPanel extends HTMLElement {
         }
         const alias = this._q("alias");
         const r = await this._api("POST", "buttons", {
-          ...this._formValues(), slug, alias, icon: s.regIcon, area_id: s.regArea,
+          ...this._formValues(), slug, alias, icon: s.regIcon,
         });
-        s.regIcon = ""; s.regArea = "";
+        s.regIcon = "";
         s.aliasTouched = false;
         await this._loadButtons();
         await this._loadRemotes();
         this._toast(`${r.entity_id} を追加しました`);
+      }),
+      orphanDelete: () => this._work(async () => {
+        await this._api("POST", "sync/orphans", { entity_ids: [t.dataset.eid] });
+        await this._loadButtons();
+        this._toast(`${t.dataset.eid} を削除しました`);
+      }),
+      orphanDeleteAll: () => this._work(async () => {
+        const r = await this._api("POST", "sync/orphans", {});
+        await this._loadButtons();
+        this._toast(`台帳にないエンティティ${r.removed}件を削除しました`);
       }),
       sendButton: () => this._work(async () => {
         await this._api("POST", `buttons/${encodeURIComponent(key)}/send`, {});
@@ -700,7 +896,7 @@ class SwitchBotIrPanel extends HTMLElement {
       editButton: () => {
         const sc = s.buttons.find((x) => x.key === key);
         if (sc) this._openModal({
-          type: "editButton", key, entity_id: sc.entity_id, alias: sc.alias, icon: sc.icon, area_id: sc.area_id || "",
+          type: "editButton", key, entity_id: sc.entity_id, alias: sc.alias, icon: sc.icon,
           device_id: sc.device_id, command_type: sc.command_type, command: sc.command, parameter: sc.parameter,
         });
       },
@@ -716,7 +912,7 @@ class SwitchBotIrPanel extends HTMLElement {
         this._syncButtonModal();
         const m = s.modal;
         await this._api("PUT", `buttons/${encodeURIComponent(m.key)}`, {
-          alias: m.alias, icon: m.icon || "", area_id: m.area_id || "", device_id: m.device_id,
+          alias: m.alias, icon: m.icon || "", device_id: m.device_id,
           command_type: m.command_type, command: m.command, parameter: m.parameter,
         });
         this._closeModal();

@@ -20,11 +20,6 @@ def _err(message: str, status: int = 400, **extra: Any) -> web.Response:
     return web.json_response({"error": message, "message": message, **extra}, status=status)
 
 
-def _area(body: dict[str, Any]) -> str | None:
-    """area_id: キーなし=変更しない / 空文字=解除 / ID=そのエリア"""
-    return None if body.get("area_id") is None else str(body["area_id"])
-
-
 class _Base(HomeAssistantView):
     requires_auth = True
 
@@ -143,7 +138,6 @@ class ButtonsView(_Base):
                 str(body.get("slug", "")),
                 str(body.get("alias", "")),
                 str(body.get("icon") or ""),
-                area_id=_area(body),
             )
             return web.json_response(result)
 
@@ -166,7 +160,6 @@ class ButtonItemView(_Base):
                 str(body.get("command_type", "")),
                 str(body.get("command", "")),
                 str(body.get("parameter") or ""),
-                area_id=_area(body),
             )
             return web.json_response(result)
 
@@ -175,6 +168,21 @@ class ButtonItemView(_Base):
     async def delete(self, request: web.Request, key: str) -> web.Response:
         async def h(hass, mgr):  # noqa: ANN001
             return web.json_response(await mgr.delete_button(key))
+
+        return await self._run(request, h)
+
+
+class GroupAreaView(_Base):
+    url = f"{BASE}/groups/{{group_id}}/area"
+    name = f"api:{DOMAIN}:group_area"
+
+    async def put(self, request: web.Request, group_id: str) -> web.Response:
+        body = await self._body(request)
+
+        async def h(hass, mgr):  # noqa: ANN001
+            return web.json_response(
+                await mgr.set_group_area(group_id, str(body.get("area_id") or ""))
+            )
 
         return await self._run(request, h)
 
@@ -202,6 +210,35 @@ class ButtonSendView(_Base):
         return await self._run(request, h)
 
 
+class SyncView(_Base):
+    """台帳とHAのレジストリの同期状態(台帳にないエンティティ)。"""
+
+    url = f"{BASE}/sync"
+    name = f"api:{DOMAIN}:sync"
+
+    async def get(self, request: web.Request) -> web.Response:
+        async def h(hass, mgr):  # noqa: ANN001
+            return web.json_response(mgr.sync_state())
+
+        return await self._run(request, h)
+
+
+class SyncOrphansView(_Base):
+    url = f"{BASE}/sync/orphans"
+    name = f"api:{DOMAIN}:sync_orphans"
+
+    async def post(self, request: web.Request) -> web.Response:
+        body = await self._body(request)
+
+        async def h(hass, mgr):  # noqa: ANN001
+            ids = body.get("entity_ids")
+            targets = [str(i) for i in ids] if isinstance(ids, list) else None
+            removed = mgr.delete_orphans(targets)
+            return web.json_response({"removed": removed, "sync": mgr.sync_state()})
+
+        return await self._run(request, h)
+
+
 ALL_VIEWS = (
     StatusView,
     FetchView,
@@ -210,6 +247,9 @@ ALL_VIEWS = (
     TestSendView,
     ButtonsView,
     ButtonItemView,
+    GroupAreaView,
     ButtonRefsView,
     ButtonSendView,
+    SyncView,
+    SyncOrphansView,
 )

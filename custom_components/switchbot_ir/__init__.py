@@ -39,6 +39,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data["manager"] = mgr
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # --- 台帳とHAのレジストリの突き合わせ(起動時)と、HAの画面での変更の購読
+    mgr.reconcile()
+    for unsub in mgr.start_listeners():
+        entry.async_on_unload(unsub)
+
     # --- HTTP API と静的ファイル(再読込で重複登録しないよう1回だけ)
     if not domain_data.get("http_registered"):
         for view in ALL_VIEWS:
@@ -92,5 +97,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if ok:
         mgr = hass.data.get(DOMAIN, {}).pop("manager", None)
         if mgr is not None:
+            mgr.async_shutdown()
             mgr.hub.detach()
     return ok
