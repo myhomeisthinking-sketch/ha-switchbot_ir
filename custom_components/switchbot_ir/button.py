@@ -160,18 +160,33 @@ class ButtonHub:
     def area_exists(self, area_id: str) -> bool:
         return ar.async_get(self.hass).async_get_area(area_id) is not None
 
+    def _find_device(self, device: dict[str, Any]) -> dr.DeviceEntry | None:
+        """このインテグレーションの config entry に属するデバイスを、identifiers から探す。
+
+        HA 2026.8 以降、identifiers は config entry ごとにしか一意でないため、
+        async_get_device は非推奨。config entry を指定する async_get_device_by_identifier を使う。
+        """
+        if self._entry is None:
+            return None
+        dev_reg = dr.async_get(self.hass)
+        for identifier in device["identifiers"]:
+            found = dev_reg.async_get_device_by_identifier(identifier, self._entry.entry_id)
+            if found is not None:
+                return found
+        return None
+
     def device_exists(self, device: dict[str, Any]) -> bool:
-        return dr.async_get(self.hass).async_get_device(identifiers=device["identifiers"]) is not None
+        return self._find_device(device) is not None
 
     def device_area(self, device: dict[str, Any]) -> str:
         """HAのデバイスの、現在のエリアID(デバイスがなければ空)。"""
-        found = dr.async_get(self.hass).async_get_device(identifiers=device["identifiers"])
+        found = self._find_device(device)
         return (found.area_id if found is not None else None) or ""
 
     def set_device_area(self, device: dict[str, Any], area_id: str | None) -> bool:
         """デバイスのエリアを設定する(空・Noneで解除)。デバイスがまだなければ False。"""
         dev_reg = dr.async_get(self.hass)
-        found = dev_reg.async_get_device(identifiers=device["identifiers"])
+        found = self._find_device(device)
         if found is None:
             return False
         dev_reg.async_update_device(found.id, area_id=area_id or None)
@@ -257,7 +272,7 @@ class ButtonHub:
 
     def device_user_name(self, device: dict[str, Any]) -> str:
         """HAの画面で、そのデバイスに付けられた名前(上書きがなければ空)。"""
-        found = dr.async_get(self.hass).async_get_device(identifiers=device["identifiers"])
+        found = self._find_device(device)
         return (found.name_by_user if found is not None else None) or ""
 
     def clear_entity_overrides(self, key: str, item: dict[str, Any]) -> None:
@@ -282,7 +297,7 @@ class ButtonHub:
 
     def clear_device_override(self, device: dict[str, Any]) -> None:
         dev_reg = dr.async_get(self.hass)
-        found = dev_reg.async_get_device(identifiers=device["identifiers"])
+        found = self._find_device(device)
         if found is not None and found.name_by_user:
             dev_reg.async_update_device(found.id, name_by_user=None)
 

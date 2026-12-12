@@ -7,6 +7,7 @@ from typing import Any
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.http import KEY_HASS
 
 from .const import DOMAIN
 from .errors import ManagerError
@@ -27,7 +28,7 @@ class _Base(HomeAssistantView):
         user = request.get("hass_user")
         if user is None or not user.is_admin:
             return _err("管理者権限が必要です", 403)
-        hass: HomeAssistant = request.app["hass"]
+        hass: HomeAssistant = request.app[KEY_HASS]
         mgr: SwitchBotManager | None = hass.data.get(DOMAIN, {}).get("manager")
         if mgr is None:
             return _err("SwitchBot IRが読み込まれていません", 503)
